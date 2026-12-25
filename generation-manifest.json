@@ -1,0 +1,27 @@
+{
+  "manifestVersion" : "1.0",
+  "generatorApiVersion" : "v3",
+  "artifactId" : "customer-360-mcp",
+  "artifactVersion" : "1.0.0",
+  "language" : "TYPESCRIPT",
+  "languageVersion" : "22",
+  "transport" : "STREAMABLE_HTTP",
+  "authentication" : "NONE",
+  "logging" : "CONSOLE",
+  "observability" : [ "HEALTH_CHECKS", "METRICS" ],
+  "resiliency" : [ "TIMEOUTS", "CIRCUIT_BREAKER" ],
+  "runtimeRenderer" : "typescript-sdk-v2-modern",
+  "targetProtocolVersion" : "2026-07-28",
+  "sourceType" : "MCP_DEFINITION",
+  "pipelineAssetsIncluded" : true,
+  "dockerfileIncluded" : true,
+  "deploymentTarget" : "CLOUD_RUN",
+  "clientConfigsIncluded" : false,
+  "tests" : {
+    "testCollection" : true,
+    "unitTests" : true,
+    "protocolTests" : true
+  },
+  "testCategories" : [ "POSITIVE", "NEGATIVE" ],
+  "files" : [ ".dockerignore", ".env.example", ".github/workflows/ci-cd.yml", ".gitignore", ".npmrc", "Dockerfile", "README.md", "contracts/canonical-mcp-definition.json", "contracts/mcp-definition.json", "deployment/runtime-requirements.json", "generation-manifest.json", "inspector/index.html", "inspector/inspector.css", "inspector/inspector.js", "inspector/logo.svg", "inspector/manifest.json", "mock/mock-service-manifest.json", "package.json", "postman/customer-360-mcp.postman_collection.json", "src/catalog.ts", "src/custom/index.ts", "src/http.ts", "src/inspector.ts", "src/kit.ts", "src/logger.ts", "src/mcp-access.ts", "src/server.ts", "src/telemetry.ts", "testing/test-assets-manifest.json", "tests/http.test.mjs", "tests/mcp-access.test.mjs", "tests/unit.test.mjs", "tsconfig.json" ]
+}

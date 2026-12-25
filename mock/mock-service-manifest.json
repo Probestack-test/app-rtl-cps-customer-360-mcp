@@ -1,0 +1,51 @@
+{
+  "manifestVersion" : "1.0",
+  "resourceId" : "6b2eae8410cf894f1273a534",
+  "artifactId" : "customer-360-mcp",
+  "targetProtocolVersion" : "2026-07-28",
+  "expectedCapabilities" : {
+    "tools" : 5,
+    "resources" : 1,
+    "prompts" : 1
+  },
+  "contractCoverage" : {
+    "contract" : {
+      "name" : "Customer 360 API",
+      "operations" : 5
+    },
+    "tools" : [ {
+      "name" : "search_customers",
+      "binding" : "HTTP",
+      "operation" : "GET /users/search",
+      "coveredByContract" : true
+    }, {
+      "name" : "get_customer",
+      "binding" : "HTTP",
+      "operation" : "GET /users/{customerId}",
+      "coveredByContract" : true
+    }, {
+      "name" : "update_customer_contact",
+      "binding" : "HTTP",
+      "operation" : "PUT /users/{customerId}",
+      "coveredByContract" : true
+    }, {
+      "name" : "close_customer",
+      "binding" : "HTTP",
+      "operation" : "DELETE /users/{customerId}",
+      "coveredByContract" : true
+    }, {
+      "name" : "list_customer_orders",
+      "binding" : "HTTP",
+      "operation" : "GET /carts/user/{customerId}",
+      "coveredByContract" : true
+    } ],
+    "resources" : [ {
+      "name" : "customer_data_policy",
+      "coveredByContract" : false,
+      "note" : "not covered by the contract"
+    } ]
+  },
+  "mockEndpointPattern" : "{mockServiceBaseUrl}/v1/api/{mocks|private-mocks}/{mockUrl}/mcp",
+  "mockServiceOwner" : "Mock Service lifecycle stage (fsp-api-mock-svc)",
+  "note" : "This manifest only declares what the mock should expose once generated from this resource's design -- the mock server itself is generated, stored and run entirely by fsp-api-mock-svc, not by this bundle. It is not embedded here and has no file in this bundle; this manifest exists so the expected tool/resource/prompt counts can be checked against the mock actually generated for this resource."
+}
