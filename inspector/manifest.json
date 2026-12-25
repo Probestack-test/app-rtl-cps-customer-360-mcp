@@ -1,0 +1,177 @@
+{
+  "manifestVersion" : 1,
+  "server" : {
+    "name" : "customer-360-mcp",
+    "title" : "Customer 360 MCP Server",
+    "version" : "1.0.0",
+    "description" : "One view of every Retail Banking customer. Find a customer, read the profile, see recent orders, change contact details or close a profile."
+  },
+  "mcp" : {
+    "path" : "/mcp",
+    "transport" : "streamable-http",
+    "protocolVersion" : "2026-07-28"
+  },
+  "auth" : {
+    "type" : "none"
+  },
+  "mcpAccess" : {
+    "proof" : "%%MCP_ACCESS_PROOF%%",
+    "header" : "X-MCP-Access-Token",
+    "address" : "%%MCP_ACCESS_ADDRESS%%"
+  },
+  "health" : "/health",
+  "tools" : [ {
+    "name" : "search_customers",
+    "title" : "Search customers",
+    "description" : "Finds customers by first name, last name or e-mail address. Use it first when you do not know the customer number.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "q" : {
+          "type" : "string",
+          "minLength" : 2,
+          "maxLength" : 80,
+          "description" : "Name or part of a name to look for."
+        },
+        "limit" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "maximum" : 50,
+          "default" : 5,
+          "description" : "The most customers to return."
+        }
+      },
+      "required" : [ "q" ],
+      "additionalProperties" : false
+    },
+    "annotations" : {
+      "readOnlyHint" : true,
+      "idempotentHint" : true,
+      "openWorldHint" : true,
+      "title" : "Search customers"
+    }
+  }, {
+    "name" : "get_customer",
+    "title" : "Get a customer",
+    "description" : "Returns the profile of one customer: name, contact details, date of birth and address.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        }
+      },
+      "required" : [ "customerId" ],
+      "additionalProperties" : false
+    },
+    "annotations" : {
+      "readOnlyHint" : true,
+      "idempotentHint" : true,
+      "openWorldHint" : true,
+      "title" : "Get a customer"
+    }
+  }, {
+    "name" : "update_customer_contact",
+    "title" : "Update contact details",
+    "description" : "Changes the e-mail address or phone number of one customer. Read the customer first and change only what was asked.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        },
+        "body" : {
+          "type" : "object",
+          "properties" : {
+            "email" : {
+              "type" : "string",
+              "maxLength" : 254,
+              "description" : "The new e-mail address."
+            },
+            "phone" : {
+              "type" : "string",
+              "maxLength" : 40,
+              "description" : "The new phone number."
+            }
+          }
+        }
+      },
+      "required" : [ "customerId", "body" ],
+      "additionalProperties" : false
+    },
+    "annotations" : {
+      "readOnlyHint" : false,
+      "destructiveHint" : false,
+      "idempotentHint" : true,
+      "openWorldHint" : true,
+      "title" : "Update contact details"
+    }
+  }, {
+    "name" : "close_customer",
+    "title" : "Close a customer profile",
+    "description" : "Closes one customer profile for good. This cannot be undone.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        }
+      },
+      "required" : [ "customerId" ],
+      "additionalProperties" : false
+    },
+    "annotations" : {
+      "readOnlyHint" : false,
+      "destructiveHint" : true,
+      "idempotentHint" : true,
+      "openWorldHint" : true,
+      "title" : "Close a customer profile"
+    }
+  }, {
+    "name" : "list_customer_orders",
+    "title" : "List customer orders",
+    "description" : "Lists the orders one customer has placed, with products and totals.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        }
+      },
+      "required" : [ "customerId" ],
+      "additionalProperties" : false
+    },
+    "annotations" : {
+      "readOnlyHint" : true,
+      "idempotentHint" : true,
+      "openWorldHint" : true,
+      "title" : "List customer orders"
+    }
+  } ],
+  "resources" : [ {
+    "uri" : "docs://customer-data-policy",
+    "name" : "customer_data_policy",
+    "title" : "Customer data policy",
+    "description" : "What an agent may do with customer data.",
+    "mimeType" : "text/plain"
+  } ],
+  "resourceTemplates" : [ ],
+  "prompts" : [ {
+    "name" : "customer_summary",
+    "title" : "Customer summary",
+    "description" : "Prepare a short summary of one customer before a call.",
+    "arguments" : [ {
+      "name" : "customerId",
+      "description" : "The customer number.",
+      "required" : true
+    } ]
+  } ]
+}

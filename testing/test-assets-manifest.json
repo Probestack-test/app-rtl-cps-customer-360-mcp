@@ -1,0 +1,56 @@
+{
+  "manifestVersion" : "1.0",
+  "targetProtocolVersion" : "2026-07-28",
+  "transport" : "STREAMABLE_HTTP",
+  "authentication" : "NONE",
+  "toolCount" : 5,
+  "bindingCoverage" : {
+    "HTTP" : 5
+  },
+  "generatedTests" : {
+    "unit" : true,
+    "protocol" : true,
+    "collection" : true
+  },
+  "testCategories" : [ "POSITIVE", "NEGATIVE" ],
+  "contractCoverage" : {
+    "contract" : {
+      "name" : "Customer 360 API",
+      "operations" : 5
+    },
+    "tools" : [ {
+      "name" : "search_customers",
+      "binding" : "HTTP",
+      "operation" : "GET /users/search",
+      "coveredByContract" : true
+    }, {
+      "name" : "get_customer",
+      "binding" : "HTTP",
+      "operation" : "GET /users/{customerId}",
+      "coveredByContract" : true
+    }, {
+      "name" : "update_customer_contact",
+      "binding" : "HTTP",
+      "operation" : "PUT /users/{customerId}",
+      "coveredByContract" : true
+    }, {
+      "name" : "close_customer",
+      "binding" : "HTTP",
+      "operation" : "DELETE /users/{customerId}",
+      "coveredByContract" : true
+    }, {
+      "name" : "list_customer_orders",
+      "binding" : "HTTP",
+      "operation" : "GET /carts/user/{customerId}",
+      "coveredByContract" : true
+    } ],
+    "resources" : [ {
+      "name" : "customer_data_policy",
+      "coveredByContract" : false,
+      "note" : "not covered by the contract"
+    } ]
+  },
+  "readinessChecks" : [ "SERVER_STARTUP", "MCP_INITIALIZE_OR_STATELESS_DISCOVERY", "TOOLS_LIST", "TOOL_EXECUTION", "TRANSPORT_CONFORMANCE", "AUTHENTICATION_ENFORCEMENT", "SECRET_REFERENCE_RESOLUTION", "OBSERVABILITY_EXPORT" ],
+  "executionOwner" : "API Development testing stage",
+  "note" : "This manifest describes generated assets. Runtime readiness and coverage results are recorded by the lifecycle testing service after generation or deployment."
+}
