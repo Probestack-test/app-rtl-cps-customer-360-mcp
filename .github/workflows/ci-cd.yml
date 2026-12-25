@@ -1,0 +1,391 @@
+name: CI/CD - customer-360-mcp Deploy to Cloud Run
+
+on:
+  push:
+    # The development branch, plus the CI/CD profile's "merge" branch when there is one.
+    branches:
+      - 'feature-customer-360'
+      - 'release'
+    # Documentation-only changes never affect the deployed image.
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'postman/**'
+      - '.gitignore'
+      - '.github/CODEOWNERS'
+      - 'LICENSE'
+  workflow_dispatch:
+
+# A newer push to the same branch replaces an in-flight run instead of racing it.
+concurrency:
+  group: customer-360-mcp-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROJECT_ID:                 probestack-prod
+  REGION:                     us-central1
+  SERVICE_NAME:               customer-360-mcp
+  REPOSITORY:                 probestack-prod-apps
+  SERVICE_ACCOUNT_EMAIL:      github-actions-forgecrux@probestack-prod.iam.gserviceaccount.com
+  WORKLOAD_IDENTITY_PROVIDER: projects/861433193200/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+  ARTIFACT_REGISTRY_HOST:     us-central1-docker.pkg.dev
+  CONTAINER_PORT:             "8080"
+  MCP_PATH:                   "/mcp"
+  HEALTH_PATH:                "/health"
+  MCP_LANGUAGE:               TYPESCRIPT
+  # Public access is off unless the repository variable PUBLIC_ACCESS is true: Cloud Run then lets in
+  # only callers allowed to invoke the service (MCP Access sends a Google ID token for that). It is
+  # refused unless DEPLOY_ENVIRONMENT is a known non-production environment; unset or unknown counts as production.
+  PUBLIC_ACCESS:              ${{ vars.PUBLIC_ACCESS == 'true' }}
+  # This server checks no credential, so its deploy stops until someone has chosen PUBLIC_ACCESS.
+  PUBLIC_ACCESS_CHOSEN: ${{ vars.PUBLIC_ACCESS != '' }}
+  DEPLOY_ENVIRONMENT:         ${{ vars.DEPLOY_ENVIRONMENT }}
+  # The service account the server runs as. It should have only what the server needs at run time; without it the
+  # server runs as the deploy account, and the deploy warns.
+  RUNTIME_SERVICE_ACCOUNT:    ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
+
+jobs:
+  # ───────────────────────── 1. Build and test ─────────────────────────
+  build-and-test:
+    name: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Security scan (npm audit)
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
+
+      - name: Build
+        run: npm run build
+
+  # ───────────────── 2. Build the image and deploy to Cloud Run ─────────────────
+  deploy:
+    name: deploy
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feature-customer-360' || github.ref == 'refs/heads/release')
+
+    permissions:
+      contents: read
+      id-token: write
+
+    outputs:
+      service_url: ${{ steps.svcurl.outputs.service_url }}
+      mcp_url:     ${{ steps.svcurl.outputs.mcp_url }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The server refuses to start without its credentials, and this workflow holds no value for any
+      # of them, so stop here and name what is missing instead of deploying a server that cannot start.
+      - name: Verify required secrets
+        if: true
+        env: {}
+        run: |
+          missing=0
+          for name in ; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Deploy stopped: the repository secret $name is not set. Add it under Settings > Secrets and variables > Actions, or run: gh secret set $name"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      # A production server is never public: stop here, before anything is built or deployed.
+      - name: Check Public Access
+        if: true
+        run: |
+          if [ "$PUBLIC_ACCESS_CHOSEN" != true ]; then
+            echo "::error title=MCP_PUBLIC_WITHOUT_CREDENTIAL::Deploy stopped: this MCP server checks no credential, so it is never made public by default: anyone could call every tool. Give the server an access key or OAuth and generate it again, or set the repository variable PUBLIC_ACCESS to false to deploy it private. For a test server that may be open to everybody, set PUBLIC_ACCESS to true and DEPLOY_ENVIRONMENT to a non-production environment, for example DEV."
+            exit 1
+          fi
+          if [ "$PUBLIC_ACCESS" = true ]; then
+            case "${DEPLOY_ENVIRONMENT^^}" in
+              DEV|DEVELOPMENT|TEST|TESTING|QA|SIT|UAT|INT|INTEGRATION|STAGE|STAGING|SANDBOX|DEMO|LOCAL|NONPROD|NON-PROD) ;;
+              *)
+                echo "::error::Deploy stopped: the repository variable PUBLIC_ACCESS is true, but DEPLOY_ENVIRONMENT (${DEPLOY_ENVIRONMENT:-not set}) is not a known non-production environment. Delete PUBLIC_ACCESS (or set it to false); callers reach the server through MCP Access. For a server that really is for testing, set the repository variable DEPLOY_ENVIRONMENT, for example to DEV."
+                exit 1 ;;
+            esac
+          fi
+          echo "Public access: ${PUBLIC_ACCESS} (environment: ${DEPLOY_ENVIRONMENT:-not set})"
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account:            ${{ env.SERVICE_ACCOUNT_EMAIL }}
+          token_format:               access_token
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.ARTIFACT_REGISTRY_HOST }} --quiet
+
+      - name: Build and Push Docker Image
+        id: image
+        run: |
+          IMAGE_NAME=${{ env.ARTIFACT_REGISTRY_HOST }}/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}
+          docker build -t ${IMAGE_NAME}:${{ github.sha }} .
+          docker push ${IMAGE_NAME}:${{ github.sha }}
+          # Only the immutable sha tag is pushed: a floating ":latest" tag cannot be pushed a
+          # second time on an Artifact Registry repository with tag immutability enabled, and the
+          # sha tag is already what every reference below (image-ref.json, the manifest, the
+          # Published image section) uses, so nothing depends on ":latest" existing.
+          # Ask Artifact Registry to confirm the push, rather than assuming it from the tag this
+          # job happened to use -- the digest below is what Artifact Registry itself reports for
+          # that tag, right now, not a guessed or hardcoded value.
+          DIGEST=$(gcloud artifacts docker images describe "${IMAGE_NAME}:${{ github.sha }}" \
+            --format='value(image_summary.digest)')
+          if [ -z "$DIGEST" ]; then
+            echo "::error::Artifact Registry did not report a digest for ${IMAGE_NAME}:${{ github.sha }} after push."
+            exit 1
+          fi
+          echo "image=${IMAGE_NAME}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "digest=${DIGEST}"                       >> "$GITHUB_OUTPUT"
+
+      - name: Write Image Reference to Step Summary
+        run: |
+          {
+            echo "## Container image published"
+            echo ""
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| **Image**  | \`${{ steps.image.outputs.image }}\` |"
+            echo "| **Digest** | \`${{ steps.image.outputs.digest }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save Image Reference as Artifact File
+        run: |
+          jq -n \
+            --arg image "${{ steps.image.outputs.image }}" \
+            --arg digest "${{ steps.image.outputs.digest }}" \
+            --arg sha "${{ github.sha }}" \
+            --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{image: $image, digest: $digest, sha: $sha, publishedAt: $publishedAt}' \
+            > "${{ github.workspace }}/.image-ref.json"
+          test -s "${{ github.workspace }}/.image-ref.json" || {
+            echo "::error::.image-ref.json was not written -- the image reference artifact will be missing."
+            exit 1
+          }
+
+      - name: Upload Image Reference Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-reference
+          path: ${{ github.workspace }}/.image-ref.json
+          if-no-files-found: ignore
+        continue-on-error: true
+
+      # The server answers only requests whose Host is on its allow-list (MCP_ALLOWED_HOSTS; none set lets nothing in).
+      # The list is every address Cloud Run gives the service -- MCP Access calls the server at one of them, so its
+      # requests carry that host -- plus what the repository variables MCP_ALLOWED_HOSTS and MCP_ALLOWED_ORIGINS add
+      # (a custom domain or a gateway route). It is worked out before deploying, so a redeployed server is never
+      # without it; a first deploy has no address yet and gets it right after (Allow the Deployed Host).
+      - name: Work Out Allowed Hosts
+        id: hosts
+        if: true
+        env:
+          REPO_HOSTS: ${{ vars.MCP_ALLOWED_HOSTS }}
+          REPO_ORIGINS: ${{ vars.MCP_ALLOWED_ORIGINS }}
+        run: |
+          # The hosts and origins the server lets in: every address Cloud Run gives the service, then the
+          # repository's own additions (REPO_HOSTS, REPO_ORIGINS), each once.
+          service_urls() {
+            echo "$1" | jq -r '[.status.url // empty]
+              + ((.metadata.annotations["run.googleapis.com/urls"] // "[]") | try fromjson catch [])
+              | map(select(type == "string" and . != "")) | unique | .[]'
+          }
+          allowed() {
+            HOSTS=$( { printf '%s\n' "$1" | sed -E 's#^[a-zA-Z]+://##; s#[/?#].*$##'; printf '%s\n' "$REPO_HOSTS" | tr ',' '\n'; } \
+              | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | paste -sd, -)
+            ORIGINS=$( { printf '%s\n' "$1" | sed -E 's#^([a-zA-Z]+://[^/?#]+).*$#\1#'; printf '%s\n' "$REPO_ORIGINS" | tr ',' '\n'; } \
+              | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | paste -sd, -)
+          }
+          URLS=""
+          if SERVICE=$(gcloud run services describe ${{ env.SERVICE_NAME }} --region=${{ env.REGION }} --format=json 2>/dev/null); then
+            URLS=$(service_urls "$SERVICE")
+          fi
+          allowed "$URLS"
+          echo "hosts=${HOSTS}"     >> "$GITHUB_OUTPUT"
+          echo "origins=${ORIGINS}" >> "$GITHUB_OUTPUT"
+          echo "Allowed hosts: ${HOSTS:-none yet (first deploy)}"
+
+      - name: Deploy to Cloud Run
+        if: true
+        env:
+
+          UPSTREAM_BASE_URL: ${{ vars.UPSTREAM_BASE_URL }}
+          MCP_ACCESS_SERVICE_ACCOUNTS: ${{ vars.MCP_ACCESS_SERVICE_ACCOUNTS }}
+          MCP_ACCESS_ADDRESS: ${{ vars.MCP_ACCESS_ADDRESS }}
+          MCP_ALLOWED_HOSTS: ${{ steps.hosts.outputs.hosts }}
+          MCP_ALLOWED_ORIGINS: ${{ steps.hosts.outputs.origins }}
+        run: |
+          IMAGE_NAME=${{ env.ARTIFACT_REGISTRY_HOST }}/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}
+          # Private unless PUBLIC_ACCESS is true; --no-allow-unauthenticated also removes an earlier public binding.
+          ACCESS_FLAG=--no-allow-unauthenticated
+          if [ "$PUBLIC_ACCESS" = true ]; then ACCESS_FLAG=--allow-unauthenticated; fi
+          # Environment variables go through a file so values containing commas (a list of API keys) survive. A secret is
+          # read from the environment ($ENV), never an argument: other processes can read the arguments of a program.
+          jq -n --arg MCP_ACCESS_SERVICE_ACCOUNTS "$MCP_ACCESS_SERVICE_ACCOUNTS" --arg MCP_ACCESS_ADDRESS "$MCP_ACCESS_ADDRESS" --arg UPSTREAM_BASE_URL "$UPSTREAM_BASE_URL" \
+            --arg MCP_ALLOWED_HOSTS "$MCP_ALLOWED_HOSTS" --arg MCP_ALLOWED_ORIGINS "$MCP_ALLOWED_ORIGINS" \
+            '{UPSTREAM_BASE_URL: $UPSTREAM_BASE_URL, MCP_ACCESS_SERVICE_ACCOUNTS: $MCP_ACCESS_SERVICE_ACCOUNTS, MCP_ACCESS_ADDRESS: $MCP_ACCESS_ADDRESS} + {MCP_ALLOWED_HOSTS: $MCP_ALLOWED_HOSTS, MCP_ALLOWED_ORIGINS: $MCP_ALLOWED_ORIGINS}
+            | with_entries(select(.value != ""))' > "$RUNNER_TEMP/env.json"
+          if [ -z "$RUNTIME_SERVICE_ACCOUNT" ]; then
+            echo "::warning::The repository variable RUNTIME_SERVICE_ACCOUNT is not set, so this server runs with the deploy service account and everything that account may do. Create a service account for running servers and name it there."
+          fi
+          gcloud run deploy ${{ env.SERVICE_NAME }} \
+            --image=${IMAGE_NAME}:${{ github.sha }} \
+            --platform=managed \
+            --region=${{ env.REGION }} \
+            "$ACCESS_FLAG" \
+            --port=${{ env.CONTAINER_PORT }} \
+            --memory=512Mi \
+            --cpu=1 \
+            --min-instances=0 \
+            --max-instances=10 \
+            --timeout=300 \
+            --concurrency=80 \
+            --service-account="${RUNTIME_SERVICE_ACCOUNT:-$SERVICE_ACCOUNT_EMAIL}" \
+            --env-vars-file="$RUNNER_TEMP/env.json" \
+            --quiet
+          rm -f "$RUNNER_TEMP/env.json"
+
+      - name: Get Service URL
+        id: svcurl
+        if: true
+        run: |
+          SERVICE_URL=$(gcloud run services describe ${{ env.SERVICE_NAME }} \
+            --region=${{ env.REGION }} \
+            --format='value(status.url)')
+          MCP_URL="${SERVICE_URL}${MCP_PATH}"
+          echo "service_url=${SERVICE_URL}" >> "$GITHUB_OUTPUT"
+          echo "mcp_url=${MCP_URL}"         >> "$GITHUB_OUTPUT"
+
+      - name: Allow the Deployed Host
+        # The addresses of the service as deployed. A first deploy (or a new address) gets them now; when the list
+        # the server was deployed with already has them, nothing changes.
+        if: true
+        env:
+          REPO_HOSTS: ${{ vars.MCP_ALLOWED_HOSTS }}
+          REPO_ORIGINS: ${{ vars.MCP_ALLOWED_ORIGINS }}
+          DEPLOYED_HOSTS: ${{ steps.hosts.outputs.hosts }}
+          DEPLOYED_ORIGINS: ${{ steps.hosts.outputs.origins }}
+        run: |
+          # The hosts and origins the server lets in: every address Cloud Run gives the service, then the
+          # repository's own additions (REPO_HOSTS, REPO_ORIGINS), each once.
+          service_urls() {
+            echo "$1" | jq -r '[.status.url // empty]
+              + ((.metadata.annotations["run.googleapis.com/urls"] // "[]") | try fromjson catch [])
+              | map(select(type == "string" and . != "")) | unique | .[]'
+          }
+          allowed() {
+            HOSTS=$( { printf '%s\n' "$1" | sed -E 's#^[a-zA-Z]+://##; s#[/?#].*$##'; printf '%s\n' "$REPO_HOSTS" | tr ',' '\n'; } \
+              | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | paste -sd, -)
+            ORIGINS=$( { printf '%s\n' "$1" | sed -E 's#^([a-zA-Z]+://[^/?#]+).*$#\1#'; printf '%s\n' "$REPO_ORIGINS" | tr ',' '\n'; } \
+              | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | paste -sd, -)
+          }
+          SERVICE=$(gcloud run services describe ${{ env.SERVICE_NAME }} --region=${{ env.REGION }} --format=json)
+          allowed "$(service_urls "$SERVICE")"
+          if [ -z "$HOSTS" ]; then
+            echo "::error::Cloud Run reported no address for ${{ env.SERVICE_NAME }}, so the server would refuse every request."
+            exit 1
+          fi
+          if [ "$HOSTS" = "$DEPLOYED_HOSTS" ] && [ "$ORIGINS" = "$DEPLOYED_ORIGINS" ]; then
+            echo "Allowed hosts already set: ${HOSTS}"
+            exit 0
+          fi
+          # ^@^ makes @ the separator between the two settings, so the commas inside each list stay.
+          gcloud run services update ${{ env.SERVICE_NAME }} \
+            --region=${{ env.REGION }} \
+            --update-env-vars="^@^MCP_ALLOWED_HOSTS=${HOSTS}@MCP_ALLOWED_ORIGINS=${ORIGINS}" \
+            --quiet
+          echo "Allowed hosts: ${HOSTS}"
+
+      - name: Verify Public Access
+        # Public means anyone may invoke the service: allUsers or allAuthenticatedUsers holds
+        # roles/run.invoker, or its invoker check is turned off. A public server fails the run unless the
+        # environment is a known non-production one; there, public with PUBLIC_ACCESS off gets a warning.
+        id: access
+        if: true
+        run: |
+          # Read first, so a failed read stops the step instead of passing as "private".
+          POLICY=$(gcloud run services get-iam-policy ${{ env.SERVICE_NAME }} \
+            --region=${{ env.REGION }} --format=json)
+          SERVICE=$(gcloud run services describe ${{ env.SERVICE_NAME }} \
+            --region=${{ env.REGION }} --format=json)
+          INVOKERS=$(echo "$POLICY" | jq -r '[.bindings[]? | select(.role == "roles/run.invoker") | .members[]?
+            | select(. == "allUsers" or . == "allAuthenticatedUsers")] | join(",")')
+          CHECK_OFF=$(echo "$SERVICE" | jq -r '.metadata.annotations["run.googleapis.com/invoker-iam-disabled"] // "false"')
+          ACCESS=private
+          if [ -n "$INVOKERS" ] || [ "$CHECK_OFF" = true ]; then ACCESS=public; fi
+          echo "access=${ACCESS}" >> "$GITHUB_OUTPUT"
+          echo "Access: ${ACCESS} (public invokers: ${INVOKERS:-none}; invoker check off: ${CHECK_OFF})"
+          if [ "$ACCESS" = public ]; then
+            case "${DEPLOY_ENVIRONMENT^^}" in
+              DEV|DEVELOPMENT|TEST|TESTING|QA|SIT|UAT|INT|INTEGRATION|STAGE|STAGING|SANDBOX|DEMO|LOCAL|NONPROD|NON-PROD) ;;
+              *)
+                echo "::error::This MCP server is public, and DEPLOY_ENVIRONMENT (${DEPLOY_ENVIRONMENT:-not set}) is not a known non-production environment (public invokers: ${INVOKERS:-none}; invoker check off: ${CHECK_OFF}). Remove the binding with: gcloud run services remove-iam-policy-binding ${{ env.SERVICE_NAME }} --region=${{ env.REGION }} --member=allUsers --role=roles/run.invoker (the same for allAuthenticatedUsers), and turn the invoker check back on."
+                exit 1 ;;
+            esac
+            if [ "$PUBLIC_ACCESS" != true ]; then
+              echo "::warning::PUBLIC_ACCESS is off, but the service is still public (public invokers: ${INVOKERS:-none}; invoker check off: ${CHECK_OFF})."
+            fi
+          fi
+
+      - name: Write Deployed URL to Step Summary
+        if: true
+        run: |
+          {
+            echo "## MCP server deployed"
+            echo ""
+            echo "| | URL |"
+            echo "| --- | --- |"
+            echo "| **Service**  | ${{ steps.svcurl.outputs.service_url }} |"
+            echo "| **MCP endpoint** | \`${{ steps.svcurl.outputs.mcp_url }}\` |"
+            echo "| **Access** | ${{ steps.access.outputs.access }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save Deployed URL as Artifact File
+        if: true
+        run: |
+          jq -n \
+            --arg service "${{ env.SERVICE_NAME }}" \
+            --arg region "${{ env.REGION }}" \
+            --arg url "${{ steps.svcurl.outputs.service_url }}" \
+            --arg mcpUrl "${{ steps.svcurl.outputs.mcp_url }}" \
+            --arg sha "${{ github.sha }}" \
+            --arg deployedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{service: $service, region: $region, url: $url, mcpUrl: $mcpUrl, sha: $sha, deployedAt: $deployedAt}' \
+            > "${{ github.workspace }}/.deploy-url.json"
+          test -s "${{ github.workspace }}/.deploy-url.json" || {
+            echo "::error::.deploy-url.json was not written -- the deployment URL artifact will be missing."
+            exit 1
+          }
+
+      - name: Upload Deployed URL Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-url
+          path: ${{ github.workspace }}/.deploy-url.json
+          if-no-files-found: ignore
+        continue-on-error: true

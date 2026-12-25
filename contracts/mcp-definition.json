@@ -1,0 +1,277 @@
+{
+  "documentStandard" : "FORGESPHERE_MCP_DEFINITION",
+  "documentVersion" : "1.0",
+  "name" : "customer-360-mcp",
+  "displayName" : "Customer 360 MCP Server",
+  "description" : "One view of every Retail Banking customer. Find a customer, read the profile, see recent orders, change contact details or close a profile.",
+  "version" : "1.0.0",
+  "targetProtocolVersion" : "2026-07-28",
+  "transport" : "STREAMABLE_HTTP",
+  "capabilities" : {
+    "tools" : { },
+    "resources" : { },
+    "prompts" : { }
+  },
+  "security" : {
+    "type" : "NONE"
+  },
+  "tools" : [ {
+    "name" : "search_customers",
+    "description" : "Finds customers by first name, last name or e-mail address. Use it first when you do not know the customer number.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "q" : {
+          "type" : "string",
+          "minLength" : 2,
+          "maxLength" : 80,
+          "description" : "Name or part of a name to look for."
+        },
+        "limit" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "maximum" : 50,
+          "default" : 5,
+          "description" : "The most customers to return."
+        }
+      },
+      "required" : [ "q" ]
+    },
+    "bindingType" : "HTTP",
+    "http" : {
+      "method" : "GET",
+      "path" : "/users/search",
+      "pathParams" : [ ],
+      "query" : [ {
+        "arg" : "q",
+        "name" : "q"
+      }, {
+        "arg" : "limit",
+        "name" : "limit"
+      } ],
+      "headers" : [ ],
+      "bodyArg" : ""
+    },
+    "annotations" : {
+      "title" : "Search customers"
+    },
+    "binding" : {
+      "type" : "HTTP",
+      "method" : "GET",
+      "path" : "/users/search",
+      "pathParameters" : [ ],
+      "queryParameters" : [ {
+        "argument" : "q",
+        "name" : "q"
+      }, {
+        "argument" : "limit",
+        "name" : "limit"
+      } ],
+      "headers" : [ ],
+      "bodyArgument" : ""
+    }
+  }, {
+    "name" : "get_customer",
+    "description" : "Returns the profile of one customer: name, contact details, date of birth and address.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        }
+      },
+      "required" : [ "customerId" ]
+    },
+    "bindingType" : "HTTP",
+    "http" : {
+      "method" : "GET",
+      "path" : "/users/{customerId}",
+      "pathParams" : [ "customerId" ],
+      "query" : [ ],
+      "headers" : [ ],
+      "bodyArg" : ""
+    },
+    "annotations" : {
+      "title" : "Get a customer"
+    },
+    "binding" : {
+      "type" : "HTTP",
+      "method" : "GET",
+      "path" : "/users/{customerId}",
+      "pathParameters" : [ "customerId" ],
+      "queryParameters" : [ ],
+      "headers" : [ ],
+      "bodyArgument" : ""
+    }
+  }, {
+    "name" : "update_customer_contact",
+    "description" : "Changes the e-mail address or phone number of one customer. Read the customer first and change only what was asked.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        },
+        "body" : {
+          "type" : "object",
+          "properties" : {
+            "email" : {
+              "type" : "string",
+              "maxLength" : 254,
+              "description" : "The new e-mail address."
+            },
+            "phone" : {
+              "type" : "string",
+              "maxLength" : 40,
+              "description" : "The new phone number."
+            }
+          }
+        }
+      },
+      "required" : [ "customerId", "body" ]
+    },
+    "bindingType" : "HTTP",
+    "http" : {
+      "method" : "PUT",
+      "path" : "/users/{customerId}",
+      "pathParams" : [ "customerId" ],
+      "query" : [ ],
+      "headers" : [ ],
+      "bodyArg" : "body"
+    },
+    "annotations" : {
+      "title" : "Update contact details"
+    },
+    "binding" : {
+      "type" : "HTTP",
+      "method" : "PUT",
+      "path" : "/users/{customerId}",
+      "pathParameters" : [ "customerId" ],
+      "queryParameters" : [ ],
+      "headers" : [ ],
+      "bodyArgument" : "body"
+    }
+  }, {
+    "name" : "close_customer",
+    "description" : "Closes one customer profile for good. This cannot be undone.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        }
+      },
+      "required" : [ "customerId" ]
+    },
+    "bindingType" : "HTTP",
+    "http" : {
+      "method" : "DELETE",
+      "path" : "/users/{customerId}",
+      "pathParams" : [ "customerId" ],
+      "query" : [ ],
+      "headers" : [ ],
+      "bodyArg" : ""
+    },
+    "annotations" : {
+      "title" : "Close a customer profile"
+    },
+    "binding" : {
+      "type" : "HTTP",
+      "method" : "DELETE",
+      "path" : "/users/{customerId}",
+      "pathParameters" : [ "customerId" ],
+      "queryParameters" : [ ],
+      "headers" : [ ],
+      "bodyArgument" : ""
+    }
+  }, {
+    "name" : "list_customer_orders",
+    "description" : "Lists the orders one customer has placed, with products and totals.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "customerId" : {
+          "type" : "integer",
+          "minimum" : 1,
+          "description" : "The customer number."
+        }
+      },
+      "required" : [ "customerId" ]
+    },
+    "bindingType" : "HTTP",
+    "http" : {
+      "method" : "GET",
+      "path" : "/carts/user/{customerId}",
+      "pathParams" : [ "customerId" ],
+      "query" : [ ],
+      "headers" : [ ],
+      "bodyArg" : ""
+    },
+    "annotations" : {
+      "title" : "List customer orders"
+    },
+    "binding" : {
+      "type" : "HTTP",
+      "method" : "GET",
+      "path" : "/carts/user/{customerId}",
+      "pathParameters" : [ "customerId" ],
+      "queryParameters" : [ ],
+      "headers" : [ ],
+      "bodyArgument" : ""
+    }
+  } ],
+  "resources" : [ {
+    "uri" : "docs://customer-data-policy",
+    "name" : "customer_data_policy",
+    "description" : "What an agent may do with customer data.",
+    "mimeType" : "text/plain",
+    "text" : "Use customer data only to answer the question asked.\nDo not copy e-mail addresses, phone numbers or card numbers into other systems.\nAsk a person before you change or close a profile.",
+    "title" : "Customer data policy"
+  } ],
+  "prompts" : [ {
+    "name" : "customer_summary",
+    "description" : "Prepare a short summary of one customer before a call.",
+    "template" : "Read customer {{customerId}} and their latest orders with the tools of this server.\nThen write a summary of three sentences for the person who is about to call them.",
+    "arguments" : [ {
+      "name" : "customerId",
+      "description" : "The customer number.",
+      "required" : true
+    } ],
+    "title" : "Customer summary"
+  } ],
+  "runtimePolicy" : {
+    "logging" : true,
+    "metrics" : false,
+    "tracing" : false,
+    "retries" : false,
+    "circuitBreaker" : false
+  },
+  "upstream" : {
+    "baseUrl" : "https://dummyjson.com",
+    "contract" : {
+      "name" : "Customer 360 API",
+      "operations" : [ {
+        "method" : "GET",
+        "path" : "/users/search"
+      }, {
+        "method" : "GET",
+        "path" : "/users/{customerId}"
+      }, {
+        "method" : "PUT",
+        "path" : "/users/{customerId}"
+      }, {
+        "method" : "DELETE",
+        "path" : "/users/{customerId}"
+      }, {
+        "method" : "GET",
+        "path" : "/carts/user/{customerId}"
+      } ]
+    }
+  }
+}
